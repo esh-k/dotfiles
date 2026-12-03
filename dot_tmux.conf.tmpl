@@ -46,10 +46,13 @@ set -g @plugin 'tmux-plugins/tmux-continuum'
 
 # --- Session persistence config (must be set BEFORE tpm sources the plugins) ---
 
-# Restore the last saved environment automatically when the tmux server starts
-# (e.g. after closing every client / reboot), and keep autosaving in the
-# background so window/pane layout + running programs survive a close+reopen.
-set -g @continuum-restore 'on'
+# Continuum autosaves in the background every 5 minutes so window/pane layout +
+# running programs survive a close+reopen. Its own auto-restore is OFF on
+# purpose: its "another tmux server running?" guard counts transient
+# `tmux show-option` calls made during config load, misfires on cold starts and
+# silently skips the restore (after which the next autosave overwrites `last`).
+# ~/.tmux/autorestore.sh (run after tpm below) restores on server start instead.
+set -g @continuum-restore 'off'
 set -g @continuum-save-interval '5'          # autosave every 5 minutes
 
 # Also restore each pane's scrollback/output (so bash + tool output come back).
@@ -62,9 +65,14 @@ set -g @resurrect-capture-pane-contents 'on'
 set -g @resurrect-strategy-nvim 'nvimsession'
 
 # Extra long-running interactive programs to restore (nvim/vim/etc. are already
-# default). `~claude` matches claude launched with any args; `-> claude --continue`
-# relaunches it so the most recent conversation in that directory is resumed.
-set -g @resurrect-processes 'ssh "~claude->claude --continue"'
+# default). Claude Code: on every save, ~/.tmux/claude-resurrect-ids.sh rewrites
+# each claude pane's command to `claude <flags> --resume <its sessionId>`, so each
+# pane comes back to its OWN conversation (plain `--continue` resumed the newest
+# one in the directory into every pane). `claude->claude *` replays that saved
+# command; no `~`, so only commands that start with `claude` match (not e.g.
+# `nvim ~/.claude/settings.json`).
+set -g @resurrect-processes 'ssh "claude->claude *"'
+set -g @resurrect-hook-post-save-layout '~/.tmux/claude-resurrect-ids.sh'
 
 run '~/.tmux/plugins/tpm/tpm'
 
@@ -72,6 +80,11 @@ run '~/.tmux/plugins/tpm/tpm'
 # ~/.tmux/strategies and copied in on every config load so it self-heals after a
 # resurrect update/reinstall. Runs after tpm so the plugin dir exists.
 run-shell 'test -d ~/.tmux/plugins/tmux-resurrect/strategies && cp -f ~/.tmux/strategies/nvim_nvimsession.sh ~/.tmux/plugins/tmux-resurrect/strategies/nvim_nvimsession.sh'
+
+# Restore the last save when a fresh server starts (no-op on config reload) and
+# make sure continuum's autosave hook is installed even if continuum skipped it.
+# Log: ~/.local/share/tmux/autorestore.log. Must run after tpm.
+run-shell -b '~/.tmux/autorestore.sh'
 
 # set vi-mode
 set-window-option -g mode-keys vi
