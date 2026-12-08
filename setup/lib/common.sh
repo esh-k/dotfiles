@@ -19,7 +19,9 @@ init_sudo() {
         SUDO=""
     else
         SUDO="sudo"
-        sudo -v
+        # Passwordless sudo first: `sudo -v` still prompts when any sudoers entry for
+        # the user needs a password (verifypw=all), e.g. a devbox's stock %sudo line.
+        sudo -n true 2>/dev/null || sudo -v
         # Keep the sudo timestamp fresh during long builds (python, tmux).
         while true; do
             sudo -n true
@@ -43,6 +45,31 @@ apt_install() { $SUDO apt-get install -y --no-install-recommends "$@"; }
 has_version() {
     local cmd="$1" want="$2" flag="${3:---version}"
     command -v "$cmd" >/dev/null 2>&1 && "$cmd" "$flag" 2>&1 | grep -qF "$want"
+}
+
+# True when version $1 >= version $2 (dotted numbers, compared with sort -V).
+version_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$2" ]]; }
+
+# True when a docker CLI is on PATH that apt didn't install (e.g. a devbox's own).
+docker_provided() {
+    local docker
+    docker="$(command -v docker 2>/dev/null)" || return 1
+    ! dpkg -S "$(readlink -f "$docker")" >/dev/null 2>&1
+}
+
+# Add a Launchpad PPA ("owner/name") the way add-apt-repository does, without it:
+# its #!/usr/bin/python3 breaks when an image repoints python3 (a devbox uses 3.10,
+# while apt's python bindings are built for the distro python).
+add_ppa() {
+    local owner="${1%/*}" name="${1#*/}" fpr keyring
+    keyring="/usr/share/keyrings/ppa-$owner-$name.gpg"
+    fpr="$(curl -fsSL "https://api.launchpad.net/1.0/~$owner/+archive/ubuntu/$name" |
+        grep -o '"signing_key_fingerprint": *"[0-9A-F]*"' | grep -o '[0-9A-F]\{40\}')" ||
+        die "could not look up the signing key of ppa:$1"
+    curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$fpr" |
+        gpg --dearmor | $SUDO tee "$keyring" >/dev/null
+    echo "deb [signed-by=$keyring] https://ppa.launchpadcontent.net/$owner/$name/ubuntu $UBUNTU_CODENAME main" |
+        $SUDO tee "/etc/apt/sources.list.d/ppa-$owner-$name.list" >/dev/null
 }
 
 # Download a URL into a fresh temp dir and echo the file path.

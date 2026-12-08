@@ -1,24 +1,34 @@
 # Headless layer: CLI tools, dotfiles, and everything the neovim config needs.
 
+# SKIP_TOOLS="rocq lean" leaves out steps by name (install_<name>), e.g. on a work box.
 install_headless() {
-    install_apt_packages
-    resolve_versions
-    install_chezmoi
-    install_pyenv
-    install_neovim_venv
-    install_neovim
-    install_node
-    install_go
-    install_rust
-    install_tree_sitter
-    install_quarto
-    install_utftex
-    install_lean
-    install_rocq
-    install_bazel
-    install_brew
-    bootstrap_neovim
-    bootstrap_tmux
+    local step
+    for step in \
+        install_apt_packages \
+        resolve_versions \
+        install_chezmoi \
+        install_pyenv \
+        install_neovim_venv \
+        install_neovim \
+        install_node \
+        install_go \
+        install_rust \
+        install_tree_sitter \
+        install_quarto \
+        install_utftex \
+        install_lean \
+        install_rocq \
+        install_bazel \
+        install_brew \
+        bootstrap_neovim \
+        bootstrap_tmux \
+        ; do
+        if [[ " ${SKIP_TOOLS:-} " == *" ${step#install_} "* ]]; then
+            log "${step#install_} (skipped: SKIP_TOOLS)"
+            continue
+        fi
+        "$step"
+    done
 }
 
 install_apt_packages() {
@@ -26,7 +36,7 @@ install_apt_packages() {
     $SUDO apt-get update
     apt_install software-properties-common ca-certificates gnupg curl wget
     if ! grep -rqs git-core /etc/apt/sources.list.d/; then
-        $SUDO add-apt-repository -y ppa:git-core/ppa
+        add_ppa git-core/ppa
     fi
     if [[ ! -f /etc/apt/sources.list.d/kitware.list ]]; then
         curl -fsSL https://apt.kitware.com/keys/kitware-archive-latest.asc |
@@ -37,11 +47,19 @@ install_apt_packages() {
     $SUDO apt-get update
     $SUDO apt-get upgrade -y
 
+    # Docker from apt only when the machine doesn't already ship its own CLI + daemon
+    # (a Namespace devbox does); apt's docker.io would just sit beside it.
+    local docker_pkgs=(docker.io docker-buildx)
+    if docker_provided; then
+        docker_pkgs=()
+        info "docker already provided by $(command -v docker), skipping docker.io"
+    fi
+
     apt_install \
         git build-essential cmake pkg-config autoconf automake libtool gettext \
         unzip xz-utils file less locales sudo procps \
         ripgrep fd-find fzf jq tree colordiff imagemagick ffmpeg luarocks \
-        tmux just kitty docker.io docker-buildx \
+        tmux just kitty "${docker_pkgs[@]}" \
         `# cairosvg (molten svg output) loads libcairo at runtime` \
         libcairo2 \
         `# pyenv python build deps` \
@@ -56,7 +74,7 @@ install_apt_packages() {
     # Ubuntu ships fd as `fdfind`; telescope looks for `fd`.
     [[ -e /usr/local/bin/fd ]] || $SUDO ln -s "$(command -v fdfind)" /usr/local/bin/fd
     # Run docker without sudo (takes effect on next login).
-    [[ $EUID -eq 0 ]] || $SUDO usermod -aG docker "$(id -un)"
+    [[ $EUID -eq 0 ]] || ! getent group docker >/dev/null || $SUDO usermod -aG docker "$(id -un)"
     info "$(git --version)"
 }
 
@@ -148,6 +166,14 @@ install_go() {
     log "go $GO_VERSION"
     if has_version go "go$GO_VERSION" version; then
         info "already installed"
+        return
+    fi
+    # Leave a newer go alone (a devbox image may ship one in /usr/local/go).
+    local have
+    have="$(go version 2>/dev/null | awk '{print $3}')"
+    have="${have#go}"
+    if [[ -n "$have" ]] && version_ge "$have" "$GO_VERSION"; then
+        info "go $have already installed, newer than $GO_VERSION"
         return
     fi
     local tarball
