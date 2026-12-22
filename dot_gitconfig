@@ -1,0 +1,18 @@
+# Identity (name/email) lives in ~/.gitconfig.local, which chezmoi doesn't manage,
+# so it stays out of this public repo. Create it on a new machine:
+#   git config -f ~/.gitconfig.local user.name  "Your Name"
+#   git config -f ~/.gitconfig.local user.email "you@example.com"
+[include]
+	path = ~/.gitconfig.local
+[url "git@github.com:"]
+	insteadOf = https://github.com/
+[diff]
+	tool = nvimdiff
+[difftool]
+	prompt = true
+[merge]
+	tool = nvimdiff
+[core]
+	editor = nvim -f
+[safe]
+	directory = *
